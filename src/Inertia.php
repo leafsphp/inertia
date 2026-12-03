@@ -49,6 +49,75 @@ class Inertia
     protected static $clearHistory = false;
 
     /**
+     * Shared props and flags as they stood when the app finished booting.
+     * Only used in a worker, where they are restored before each request.
+     * @var array|null
+     */
+    protected static $bootState = null;
+
+    /**
+     * @var bool
+     */
+    protected static $trackingWorkerState = false;
+
+    /**
+     * In a worker (Eien, FrankenPHP worker mode) these statics outlive the
+     * request, so props shared for one visitor (their user, a flash, a
+     * clearHistory after logout) would reach the next. Leaf calls this before
+     * each request to put back what the app set up while booting.
+     */
+    public static function resetRequestState(): void
+    {
+        // first call is the first request arriving: boot is over, remember it
+        if (static::$bootState === null) {
+            static::$bootState = static::requestState();
+
+            return;
+        }
+
+        [
+            static::$sharedProps,
+            static::$omittedProps,
+            static::$encryptHistory,
+            static::$clearHistory,
+        ] = static::$bootState;
+    }
+
+    protected static function requestState(): array
+    {
+        return [
+            static::$sharedProps,
+            static::$omittedProps,
+            static::$encryptHistory,
+            static::$clearHistory,
+        ];
+    }
+
+    /**
+     * Called before anything changes the state above
+     */
+    protected static function trackWorkerState(): void
+    {
+        if (static::$trackingWorkerState) {
+            return;
+        }
+
+        static::$trackingWorkerState = true;
+
+        if (!(\defined('LEAF_WORKER') && \LEAF_WORKER && \method_exists('Leaf\App', 'onWorkerRequest'))) {
+            return;
+        }
+
+        // first touched in the middle of a request: nothing was set at boot,
+        // so what we have right now, before the change, is the boot state
+        if (\Leaf\Config::getStatic('worker')) {
+            static::$bootState = static::requestState();
+        }
+
+        \Leaf\App::onWorkerRequest([static::class, 'resetRequestState']);
+    }
+
+    /**
      * Create a prop that is only evaluated when requested in a partial
      * reload. Never included on first load.
      */
@@ -108,6 +177,8 @@ class Inertia
      */
     public static function encryptHistory(bool $encrypt = true)
     {
+        static::trackWorkerState();
+
         static::$encryptHistory = $encrypt;
     }
 
@@ -116,6 +187,8 @@ class Inertia
      */
     public static function clearHistory(bool $clear = true)
     {
+        static::trackWorkerState();
+
         static::$clearHistory = $clear;
     }
 
@@ -335,6 +408,8 @@ class Inertia
      */
     public static function share($key, $value = null)
     {
+        static::trackWorkerState();
+
         if (is_array($key)) {
             foreach ($key as $k => $v) {
                 static::$sharedProps[$k] = $v;
@@ -495,6 +570,8 @@ class Inertia
      */
     public static function setOmittedProps(array $omittedProps)
     {
+        static::trackWorkerState();
+
         static::$omittedProps = $omittedProps;
     }
 
