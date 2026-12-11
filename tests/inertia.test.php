@@ -379,3 +379,50 @@ test('the inertia() helper renders a page', function () {
     expect($page['component'])->toBe('Helper');
     expect($page['props']['ok'])->toBeTrue();
 });
+
+test('the first page is also sent as the json script element inertia 3 reads', function () {
+    $page = ['component' => 'home', 'props' => ['name' => 'Ama'], 'url' => '/'];
+    $root = '<div id="app" data-page="' . htmlspecialchars(json_encode($page), ENT_QUOTES) . '"></div>';
+
+    $html = Inertia::withPageScript("<body>$root</body>", $page);
+
+    expect($html)->toStartWith('<body><script data-page="app" type="application/json">')
+        ->and($html)->toEndWith("</script>$root</body>");
+
+    preg_match('/<script[^>]*>(.*?)<\/script>/s', $html, $match);
+
+    expect(json_decode($match[1], true))->toBe($page);
+});
+
+test('the script element takes the id of the root element', function () {
+    $html = Inertia::withPageScript("<main data-page='{}' id='shell'></main>", ['component' => 'home']);
+
+    expect($html)->toContain('<script data-page="shell" type="application/json">');
+});
+
+test('props cannot close the script element early', function () {
+    $page = ['component' => 'home', 'props' => ['bio' => '</script><script>alert(1)</script>']];
+
+    $html = Inertia::withPageScript('<div id="app" data-page="{}"></div>', $page);
+
+    expect(substr_count($html, '</script>'))->toBe(1);
+
+    preg_match('/<script[^>]*>(.*?)<\/script>/s', $html, $match);
+
+    expect(json_decode($match[1], true))->toBe($page);
+});
+
+test('markup that already has the script element, or no root element, is left alone', function () {
+    $ssr = '<script data-page="app" type="application/json">{}</script><div data-server-rendered="true" id="app"></div>';
+
+    expect(Inertia::withPageScript($ssr, ['component' => 'home']))->toBe($ssr)
+        ->and(Inertia::withPageScript('<p>plain</p>', ['component' => 'home']))->toBe('<p>plain</p>');
+});
+
+test('pageScript(false) turns the script element off', function () {
+    Inertia::pageScript(false);
+
+    $root = '<div id="app" data-page="{}"></div>';
+
+    expect(Inertia::withPageScript($root, ['component' => 'home']))->toBe($root);
+});

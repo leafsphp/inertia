@@ -124,6 +124,7 @@ function resetInertiaState(): void
         'version' => null,
         'encryptHistory' => false,
         'clearHistory' => false,
+        'pageScript' => true,
     ] as $property => $value) {
         $reflection->setStaticPropertyValue($property, $value);
     }
