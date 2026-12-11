@@ -28,6 +28,12 @@ class Inertia
      */
     protected static $rootView = '_inertia';
 
+    /**
+     * Add the JSON script element Inertia 3 reads the first page from
+     * @var bool
+     */
+    protected static $pageScript = true;
+
     protected static $sharedProps = [];
 
     protected static $omittedProps = [];
@@ -276,7 +282,7 @@ class Inertia
         }
 
         if (function_exists('view')) {
-            return response()->markup(view(static::$rootView, compact('page')), $status);
+            return response()->markup(static::withPageScript(view(static::$rootView, compact('page')), $page), $status);
         }
 
         if (function_exists('render')) {
@@ -296,13 +302,61 @@ class Inertia
                 $cachePath
             );
 
-            return response()->markup($blade->render(static::$rootView, compact('page')), $status);
+            return response()->markup(static::withPageScript($blade->render(static::$rootView, compact('page')), $page), $status);
         }
 
         $engine = new \Leaf\BareUI();
         $engine->config('path', app()->config('views.path') ?? getcwd());
 
-        return response()->markup($engine->render(static::$rootView, compact('page')), $status);
+        return response()->markup(static::withPageScript($engine->render(static::$rootView, compact('page')), $page), $status);
+    }
+
+    /**
+     * Give the root view the first page in both forms Inertia clients read.
+     *
+     * Inertia 1 and 2 read the page from the `data-page` attribute of the root
+     * element. Inertia 3 reads it from a JSON script element and ignores the
+     * attribute, so a root view written for 2 renders a blank page under 3.
+     * When the markup has the attribute and no script element, the script
+     * element is added in front of the root element, and either client boots.
+     *
+     * @param string $html The rendered root view
+     * @param array $page The page object
+     */
+    public static function withPageScript($html, array $page): string
+    {
+        $html = (string) $html;
+
+        if (!static::$pageScript || preg_match('/<script\b[^>]*\bdata-page=/i', $html)) {
+            return $html;
+        }
+
+        if (!preg_match('/<([a-z][a-z0-9-]*)\b[^>]*\bdata-page=/i', $html, $root, PREG_OFFSET_CAPTURE)) {
+            return $html;
+        }
+
+        $tag = substr($html, $root[0][1], strcspn($html, '>', $root[0][1]));
+        $id = preg_match('/\bid=(["\'])(.*?)\1/i', $tag, $match) ? $match[2] : 'app';
+
+        // hex-escaped so the JSON cannot close the script element early
+        $json = json_encode($page, JSON_HEX_TAG | JSON_HEX_AMP | JSON_UNESCAPED_UNICODE);
+
+        if ($json === false) {
+            return $html;
+        }
+
+        $script = '<script data-page="' . htmlspecialchars($id, ENT_QUOTES, 'UTF-8') . '" type="application/json">' . $json . '</script>';
+
+        return substr($html, 0, $root[0][1]) . $script . substr($html, $root[0][1]);
+    }
+
+    /**
+     * Turn the JSON script element off, for apps that stay on Inertia 1 or 2
+     * and would rather not send the first page twice.
+     */
+    public static function pageScript(bool $enabled = true)
+    {
+        static::$pageScript = $enabled;
     }
 
     /**
